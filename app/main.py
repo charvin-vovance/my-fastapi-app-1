@@ -19,7 +19,7 @@ app = FastAPI()
 
 @app.get("/")
 def read_root():
-    return {"message": "Deployed via VS Code & GitHub Actions!"}
+    return {"message": "Deployed via VS Code & GitHub Actions!-trying prod pipeline"}
 
 @app.get("/health")
 def health_check():
