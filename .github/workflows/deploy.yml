@@ -1,11 +1,12 @@
-name: Production Build & Deploy
+name: Production Build & Deploy Pipeline
 
 on:
   push:
     branches: [ "main" ]
 
 jobs:
-  build-and-deploy:
+  # --- JOB 1: BUILD & PUSH (Happens once) ---
+  build:
     runs-on: ubuntu-latest
     steps:
       - name: Checkout Source Code
@@ -22,17 +23,22 @@ jobs:
         with:
           context: .
           push: true
-          # We use the commit SHA as a tag for versioning, plus 'latest'
+          # We tag with both 'latest' and the specific commit SHA
           tags: |
             ${{ secrets.DOCKER_USERNAME }}/user-api:latest
             ${{ secrets.DOCKER_USERNAME }}/user-api:${{ github.sha }}
 
-      - name: Deploy to Contabo Server
+  # --- JOB 2: DEPLOY TO DEV SERVER (Automatic) ---
+  deploy-dev:
+    needs: build  # Waits for build to finish
+    runs-on: ubuntu-latest
+    steps:
+      - name: Deploy to DEV Server
         uses: appleboy/ssh-action@v0.1.10
         with:
-          host: ${{ secrets.SSH_HOST }}
+          host: ${{ secrets.SSH_HOST }}      # Uses DEV IP
           username: ${{ secrets.SSH_USER }}
-          key: ${{ secrets.SSH_KEY }}
+          key: ${{ secrets.SSH_KEY }}        # Uses DEV Key
           script: |
             # Pull the latest image
             docker pull ${{ secrets.DOCKER_USERNAME }}/user-api:latest
@@ -42,6 +48,33 @@ jobs:
             docker rm user-api-container || true
             
             # Run the new container (Mapped to Host Port 8001)
+            docker run -d \
+              --name user-api-container \
+              --restart unless-stopped \
+              -p 8001:8000 \
+              ${{ secrets.DOCKER_USERNAME }}/user-api:latest
+
+  # --- JOB 3: DEPLOY TO PROD SERVER (Manual Approval) ---
+  deploy-prod:
+    needs: deploy-dev       # Waits for Dev deploy to succeed
+    runs-on: ubuntu-latest
+    environment: production # <--- This triggers the Waiting/Approval Step
+    steps:
+      - name: Deploy to PROD Server
+        uses: appleboy/ssh-action@v0.1.10
+        with:
+          host: ${{ secrets.SSH_HOST_PROD }} # <--- Uses PROD IP
+          username: ${{ secrets.SSH_USER }}
+          key: ${{ secrets.SSH_KEY_PROD }}   # <--- Uses PROD Key (New)
+          script: |
+            # Pull the latest image
+            docker pull ${{ secrets.DOCKER_USERNAME }}/user-api:latest
+            
+            # Stop and remove the old container
+            docker stop user-api-container || true
+            docker rm user-api-container || true
+            
+            # Run the new container (Port 8001 matches Dev for consistency)
             docker run -d \
               --name user-api-container \
               --restart unless-stopped \
